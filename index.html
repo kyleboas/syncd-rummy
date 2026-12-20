@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rummy</title>
+<link rel="stylesheet" href="syncd-ui.css">
+<style>
+body.game { overflow: auto; }
+.app { height: auto; min-height: 100%; gap: 14px; }
+.felt { width: 100%; display: flex; flex-direction: column; gap: 14px; align-items: center; padding: 14px; border-radius: var(--radius-lg);
+  background: radial-gradient(ellipse at center, #1d5a3a, #123a26); box-shadow: var(--shadow), inset 0 0 0 1px rgba(255, 255, 255, .06); }
+.others { display: flex; gap: 10px 22px; flex-wrap: wrap; justify-content: center; }
+.other { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 13px; color: #d9eadf; }
+.other.is-turn .oname { color: #fff; font-weight: 700; }
+.other .oname { display: inline-flex; align-items: center; gap: 6px; }
+.fan { display: flex; padding-left: 14px; }
+.fan .pc { margin-left: -14px; }
+.center-row { display: flex; gap: 14px; align-items: center; justify-content: center; }
+.pile { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; color: #cfe3d6; }
+.melds { display: flex; gap: 10px 18px; flex-wrap: wrap; justify-content: center; min-height: 20px; width: 100%; }
+.meld { display: flex; padding: 4px 4px 4px 22px; border-radius: 10px; border: 2px solid transparent; background: rgba(0, 0, 0, .14); }
+.meld .pc { margin-left: -18px; }
+.meld.can-lay { border-color: var(--yellow); cursor: pointer; }
+.meld.can-lay:hover { background: rgba(255, 214, 10, .16); }
+.empty-note { color: #a9c7b4; font-size: 13px; }
+.pc { --w: clamp(40px, 8.4vw, 62px); width: var(--w); height: calc(var(--w) * 1.4); flex: none; position: relative; padding: 0;
+  border-radius: calc(var(--w) * .12); border: 1px solid rgba(0, 0, 0, .25); background: #fbfbf8; color: #1c1c1e;
+  font: 700 calc(var(--w) * .3)/1 var(--font); box-shadow: 0 2px 6px rgba(0, 0, 0, .35); cursor: default; transition: transform .12s var(--ease); }
+.pc.mini { --w: clamp(26px, 5vw, 36px); }
+.pc.red { color: #d0021b; }
+.pc .r { position: absolute; left: 8%; top: 6%; text-align: center; line-height: .95; }
+.pc .r small { display: block; font-size: .8em; }
+.pc .s { position: absolute; inset: 0; display: grid; place-items: center; padding-top: 22%; font-size: calc(var(--w) * .46); }
+.pc.mini .s { display: none; }
+.pc.back { background: repeating-linear-gradient(45deg, #8e2430 0 4px, #a8323f 4px 8px); border: 2px solid #fbfbf8; }
+.pc.blank { background: rgba(0, 0, 0, .18); border: 2px dashed rgba(255, 255, 255, .25); box-shadow: none; }
+.pc.can { cursor: pointer; }
+.pc.can:hover { box-shadow: 0 0 0 3px var(--yellow), 0 2px 6px rgba(0, 0, 0, .35); }
+.hand { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; min-height: 40px; }
+.hand .pc { cursor: pointer; }
+.hand .pc.is-sel { transform: translateY(-10px); box-shadow: 0 0 0 3px var(--blue), 0 6px 12px rgba(0, 0, 0, .4); }
+.hand .pc.is-new::after { content: 'new'; position: absolute; bottom: 4%; left: 0; right: 0; text-align: center; font: 600 10px var(--font); color: var(--blue); }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; min-height: 34px; }
+.result { color: var(--text); font-size: 14px; text-align: center; }
+</style>
+</head>
+<body class="game">
+<main class="app">
+  <header class="topbar"><div class="brand">Rummy<span class="meta" id="meta"></span></div><div class="seats" id="seats"></div></header>
+  <div class="status" id="status">Loading…</div>
+  <div class="felt">
+    <div class="others" id="others"></div>
+    <div class="center-row" id="piles"></div>
+    <div class="melds" id="melds"></div>
+  </div>
+  <div class="result" id="result"></div>
+  <div class="hand" id="hand"></div>
+  <div class="actions" id="actions"></div>
+  <div class="hint">On your turn: draw from the stock or take the top discard, then put down any sets (3 or 4 of a rank) or runs
+    (3 or more in a row in one suit; ace is low or high), add cards to melds already down, and discard one. You can't throw back the card
+    you just took from the discards. First to get rid of every card wins the points left in the other hands: face cards 10, ace 1,
+    the rest their number. 2 to 4 players: sit down, then the first draw deals (10 cards each for two, 7 for three or four).</div>
+</main>
+<script src="syncd-game.js"></script>
+<script src="table.js"></script>
+<script>
+// Rummy for 2-4 players. Every copy deals the same shuffled deck from the room's seed and the game number, and builds the game
+// only from the moves, so only "draw", "meld these", "lay these off" and "discard this" travel. Each screen shows only its own
+// hand face up (a friendly game: the other hands are there in every copy, just not drawn).
+// A card is a number 0-51: suit = floor(id / 13) (spades, hearts, diamonds, clubs), rank = id % 13 (0 ace ... 12 king).
+var NAMES = ['Red', 'Blue', 'Green', 'Yellow'];
+var SUITS = ['♠', '♥', '♦', '♣'], RANKS = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+var seed = 0, inRoom = false, games = -1, seats = [null, null, null, null], totals = [0, 0, 0, 0];
+var players, hands, stock, pile, melds, phase, taken, fresh, turn, res, won;
+var sel = [], byRank = false; // this screen only: picked cards and how the hand is sorted
+
+var start = Syncd.start; // catch the room's seed on the way so every copy deals the same deck
+Syncd.start = function (h) {
+  var init = h.onInit;
+  h.onInit = function (info) { seed = info.seed >>> 0; inRoom = info.inRoom; init(info); };
+  start(h);
+};
+function shuffled() {
+  var a = (seed ^ Math.imul(games + 1, 0x9e3779b1)) >>> 0, deck = [];
+  function rnd() { // mulberry32
+    a = (a + 0x6d2b79f5) >>> 0; var t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+  for (var i = 0; i < 52; i++) deck.push(i);
+  for (i = 51; i > 0; i--) { var j = Math.floor(rnd() * (i + 1)), x = deck[i]; deck[i] = deck[j]; deck[j] = x; }
+  return deck;
+}
+function suit(c) { return Math.floor(c / 13); }
+function rank(c) { return c % 13; }
+function value(c) { return Math.min(rank(c) + 1, 10); }
+function seated() { var a = []; seats.forEach(function (x, i) { if (x) a.push(i); }); return a; }
+function label(s) { return inRoom && seats[s] ? seats[s].name : NAMES[s]; }
+
+// A meld in table order, or null if these cards aren't one: a set (one rank, 3-4 cards) or a run (one suit, 3+ in a row,
+// ace low as in A-2-3 or high as in Q-K-A, never both).
+function meld(cards) {
+  if (cards.length < 3 || new Set(cards).size !== cards.length) return null;
+  if (cards.every(function (c) { return rank(c) === rank(cards[0]); })) return cards.slice().sort(function (a, b) { return a - b; });
+  if (!cards.every(function (c) { return suit(c) === suit(cards[0]); })) return null;
+  for (var high = 0; high < 2; high++) {
+    var r = function (c) { return high && rank(c) === 0 ? 13 : rank(c); };
+    var s = cards.slice().sort(function (a, b) { return r(a) - r(b); });
+    if (s.every(function (c, i) { return !i || r(c) === r(s[i - 1]) + 1; })) return s;
+  }
+  return null;
+}
+function holds(seat, cards) {
+  return Array.isArray(cards) && cards.length && new Set(cards).size === cards.length &&
+    cards.every(function (c) { return hands[seat].indexOf(c) >= 0; });
+}
+function drop(seat, cards) { hands[seat] = hands[seat].filter(function (c) { return cards.indexOf(c) < 0; }); }
+function out(seat) { // seat went out: it scores what's left in the other hands
+  won = 0;
+  players.forEach(function (p) { if (p !== seat) hands[p].forEach(function (c) { won += value(c); }); });
+  totals[seat] += won;
+  res = { winner: seat };
+}
+
+Table.start({
+  names: NAMES, tones: ['red', 'blue', 'green', 'yellow'],
+  reset: function () {
+    games++; players = null; hands = [[], [], [], []]; stock = []; pile = []; melds = [];
+    phase = 'draw'; taken = -1; fresh = -1; turn = 0; res = null; won = 0;
+  },
+  seats: function (list) { seats = list.slice(); },
+  ready: function () { return !!players || seated().length >= 2; },
+  inGame: function (i) { return !players || players.indexOf(i) >= 0; },
+  turn: function () { return players ? turn : inRoom ? (seated()[0] || 0) : 0; },
+  result: function () { return res; },
+  note: function () {
+    if (!players) return 'Draw to deal';
+    if (phase === 'draw') return 'Draw from the stock or the discards';
+    return 'Meld, lay off, or discard';
+  },
+  play: function (seat, m) {
+    if (!m || typeof m !== 'object') return false;
+    if (!players) { // the first draw deals to whoever is sitting
+      var who = inRoom ? seated() : [0, 1];
+      if (who.length < 2 || who.indexOf(seat) < 0 || !('draw' in m)) return false;
+      players = who; turn = seat; stock = shuffled();
+      var size = players.length === 2 ? 10 : 7, from = players.indexOf(seat);
+      for (var k = 0; k < size * players.length; k++) hands[players[(from + k) % players.length]].push(stock.pop());
+      pile.push(stock.pop());
+    }
+    var hand = hands[seat];
+    if ('draw' in m) {
+      if (phase !== 'draw') return false;
+      if (m.draw === 'pile') {
+        if (!pile.length) return false;
+        taken = fresh = pile.pop();
+      } else if (m.draw === 'stock') {
+        if (!stock.length) { // turn the discards over (all but the top card) to make a new stock
+          if (pile.length < 2) { res = { draw: true }; return true; }
+          stock = pile.slice(0, -1).reverse(); pile = pile.slice(-1);
+        }
+        taken = -1; fresh = stock.pop();
+      } else return false;
+      hand.push(fresh);
+      phase = 'play';
+      return true;
+    }
+    if (phase !== 'play') return false;
+    if ('meld' in m) {
+      var made = holds(seat, m.meld) && meld(m.meld);
+      if (!made) return false;
+      drop(seat, made); melds.push(made);
+      if (!hands[seat].length) out(seat);
+      return true;
+    }
+    if ('lay' in m) {
+      var to = m.to | 0, grown = to >= 0 && to < melds.length && holds(seat, m.lay) && meld(melds[to].concat(m.lay));
+      if (!grown) return false;
+      drop(seat, m.lay); melds[to] = grown;
+      if (!hands[seat].length) out(seat);
+      return true;
+    }
+    if ('discard' in m) {
+      var c = m.discard;
+      if (hand.indexOf(c) < 0 || (c === taken && hand.length > 1)) return false;
+      drop(seat, [c]); pile.push(c);
+      if (!hands[seat].length) { out(seat); return true; }
+      turn = players[(players.indexOf(turn) + 1) % players.length];
+      phase = 'draw'; taken = fresh = -1;
+      return true;
+    }
+    return false;
+  },
+  draw: function (ctx) {
+    var mine = players && players.indexOf(ctx.mine) >= 0 ? ctx.mine : -1, act = ctx.canMove;
+    var hand = mine >= 0 ? hands[mine] : [];
+    sel = sel.filter(function (c) { return hand.indexOf(c) >= 0; });
+    var playing = act && phase === 'play', drawing = act && (phase === 'draw' || !players);
+
+    // Everyone else: name, cards left (face up once the hand is over), running score
+    var others = document.getElementById('others');
+    others.innerHTML = '';
+    (players || []).forEach(function (p) {
+      if (p === mine && !res) return;
+      var o = el('div', 'other' + (!res && p === turn ? ' is-turn' : ''));
+      var n = el('div', 'oname tone-' + ['red', 'blue', 'green', 'yellow'][p]);
+      n.appendChild(el('span', 'dot'));
+      n.appendChild(document.createTextNode(label(p) + (p === mine ? ' (you)' : '') + ' · ' + hands[p].length + (hands[p].length === 1 ? ' card' : ' cards')));
+      o.appendChild(n);
+      var fan = el('div', 'fan');
+      hands[p].slice().sort(order).forEach(function (c) { fan.appendChild(res ? face(c, 'mini', true) : el('div', 'pc mini back')); });
+      o.appendChild(fan);
+      others.appendChild(o);
+    });
+
+    // Stock and discards
+    var piles = document.getElementById('piles');
+    piles.innerHTML = '';
+    var st = el('div', 'pile'), sc = el(drawing ? 'button' : 'div', 'pc ' + (stock.length || !players ? 'back' : 'blank') + (drawing ? ' can' : ''));
+    if (drawing) { sc.type = 'button'; sc.setAttribute('aria-label', 'Draw from the stock'); sc.onclick = function () { ctx.send({ draw: 'stock' }); }; }
+    st.appendChild(sc); st.appendChild(el('span', '', players ? 'Stock · ' + stock.length : 'Stock'));
+    var dp = el('div', 'pile'), top = pile[pile.length - 1], canTake = drawing && players && pile.length;
+    var dc = top == null ? el('div', 'pc blank') : face(top, canTake ? 'can' : '');
+    if (canTake) { dc.setAttribute('aria-label', 'Take the top discard'); dc.onclick = function () { ctx.send({ draw: 'pile' }); }; }
+    dp.appendChild(dc); dp.appendChild(el('span', '', 'Discards'));
+    piles.appendChild(st); piles.appendChild(dp);
+
+    // Melds on the table; with cards picked that fit one, it lights up to lay them off there
+    var mz = document.getElementById('melds');
+    mz.innerHTML = '';
+    if (!melds.length) mz.appendChild(el('div', 'empty-note', players ? 'No melds yet' : ''));
+    melds.forEach(function (md, i) {
+      var fits = playing && sel.length && meld(md.concat(sel));
+      var row = el(fits ? 'button' : 'div', 'meld' + (fits ? ' can-lay' : ''));
+      if (fits) { row.type = 'button'; row.title = 'Lay off here'; row.onclick = function () { ctx.send({ lay: sel.slice(), to: i }); }; }
+      md.forEach(function (c) { row.appendChild(face(c, '', true)); });
+      mz.appendChild(row);
+    });
+
+    // Your hand
+    var hz = document.getElementById('hand');
+    hz.innerHTML = '';
+    hand.slice().sort(order).forEach(function (c) {
+      var b = face(c, (sel.indexOf(c) >= 0 ? ' is-sel' : '') + (c === fresh && mine === turn ? ' is-new' : ''));
+      b.onclick = function () { var i = sel.indexOf(c); if (i < 0) sel.push(c); else sel.splice(i, 1); Table.redraw(); };
+      hz.appendChild(b);
+    });
+
+    // What you can do with the picked cards
+    var az = document.getElementById('actions');
+    az.innerHTML = '';
+    if (hand.length && !res) {
+      if (playing) {
+        var made = meld(sel);
+        button(az, made ? 'primary small' : 'small', 'Meld', !made, function () { ctx.send({ meld: made }); });
+        var one = sel.length === 1 && (sel[0] !== taken || hand.length === 1);
+        button(az, 'small', sel.length === 1 && sel[0] === taken && hand.length > 1 ? 'Can’t discard what you took' : 'Discard', !one,
+          function () { ctx.send({ discard: sel[0] }); });
+      }
+      button(az, 'small', byRank ? 'Sort by suit' : 'Sort by rank', false, function () { byRank = !byRank; Table.redraw(); });
+      if (sel.length) button(az, 'small', 'Clear', false, function () { sel = []; Table.redraw(); });
+    }
+
+    // How the hand ended
+    var r = document.getElementById('result');
+    r.textContent = !res ? '' : res.draw ? 'The stock ran out. No points this hand.' :
+      label(res.winner) + ' went out and scores ' + won + (won === 1 ? ' point' : ' points') + '.';
+    var any = totals.some(Boolean);
+    document.getElementById('meta').textContent = any ? (players || seated()).map(function (s) { return label(s) + ' ' + totals[s]; }).join(' · ') : '';
+  },
+});
+function order(a, b) { return byRank ? rank(a) - rank(b) || suit(a) - suit(b) : suit(a) - suit(b) || rank(a) - rank(b); }
+function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function face(c, cls, flat) {
+  var b = el(flat ? 'div' : 'button', 'pc' + (suit(c) === 1 || suit(c) === 2 ? ' red' : '') + (cls ? ' ' + cls.trim() : ''));
+  if (!flat) b.type = 'button';
+  b.setAttribute('aria-label', RANKS[rank(c)] + ' of ' + ['spades', 'hearts', 'diamonds', 'clubs'][suit(c)]);
+  var r = el('span', 'r', RANKS[rank(c)]); r.appendChild(el('small', '', SUITS[suit(c)]));
+  b.appendChild(r); b.appendChild(el('span', 's', SUITS[suit(c)]));
+  return b;
+}
+function button(parent, cls, text, disabled, fn) {
+  var b = el('button', cls, text); b.disabled = disabled; b.onclick = fn; parent.appendChild(b);
+}
+</script>
+</body>
+</html>
