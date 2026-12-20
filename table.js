@@ -10,7 +10,8 @@
 //     play(seat, data)                // try a move by that seat; return true if it was legal and was made
 //     result()                        // null while playing, else { winner: seat } or { draw: true }
 //     note()                          // optional: extra words for the status line ("Check", "Keep jumping")
-//     draw(ctx)                       // draw the board. ctx: { mine, canMove, send(data), flip, inRoom }
+//     draw(ctx)                       // draw the board. ctx: { mine, canMove, send(data), flip, inRoom, moved }
+//     motion                          // optional, needs motion.js: true for all of it, or pick: { moves, win, pieces }
 //     seats(list)                     // optional: told who sits where ([{ id, name } or null]) whenever it changes
 //     ready(list)                     // optional: can play start with these seats? (default: every seat taken)
 //     inGame(i)                       // optional: false hides seat i (a seat that isn't playing this game)
@@ -25,12 +26,22 @@
 //   Table.demo.move(m)        make one move in it (true if it was legal)
 //   Table.demo.practice(fn)   let the viewer make a move themselves; fn(m) after each legal one (null: stop)
 //   Table.demo.end()          back to the real game, with everything the room did meanwhile
+//
+// Motion is opt-in, per thing. With motion.js loaded and `motion` set:
+//   moves: true    pieces on #board move by themselves: a move slides the piece over, a taken one is knocked out,
+//                  a new one pops in, and pieces that didn't change don't pop again on every redraw
+//   win: true      confetti over the board when someone wins
+//   pieces: '...'  what counts as a piece on #board (a CSS selector; default discs, glyphs, cards)
+// Only live moves (and the tutorial's) animate, not the catch-up of someone joining late. A game can still call
+// Motion itself for anything else, and mark an element data-motion="off" to keep it still.
 (function () {
-  var g, me = null, inRoom = false, members = [], seats = [], round = 0, fixed = false;
+  var g, me = null, inRoom = false, members = [], seats = [], round = 0, fixed = false, live = false;
   // log: every room event, so the real game can be rebuilt after a demo. demo: null, or { practice: fn }.
   var log = [], demo = null;
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
   function over() { return g.result(); }
+  // Is this kind of motion turned on? (`motion: true` turns on all of it.)
+  function motion(kind) { return !!(window.Motion && g.motion && (g.motion === true || g.motion[kind])); }
   function mySeat() {
     if (!inRoom || demo) return g.turn();
     for (var i = 0; i < seats.length; i++) if (seats[i] && seats[i].id === me.id) return i;
@@ -41,7 +52,7 @@
   function onEvent(ev) {
     log.push(ev);
     // During a demo the room's moves wait in the log; end() replays them.
-    if (!demo) { apply(ev); draw(); }
+    if (!demo) { apply(ev); draw(live && ev.type === 'move'); }
   }
   // quiet: rebuilding after a demo, when Syncd has already been told who won.
   function apply(ev, quiet) {
@@ -60,10 +71,11 @@
         var r = ok && over();
         // Syncd says the result in chat, counts it on the leaderboard and moves a tournament on.
         if (r && !quiet) Syncd.win('end' + round, r.draw ? null : r.winner);
+        if (r && !r.draw && !quiet && live && motion('win')) setTimeout(function () { Motion.burst(document.getElementById('board')); }, 300);
       }
     }
   }
-  function draw() {
+  function draw(moved) {
     // A demo looks like the game opened on its own: no seats to take, one person plays both sides.
     var room = inRoom && !demo;
     var mine = mySeat(), r = over(), t = g.turn(), full = g.ready ? g.ready(seats) : seats.filter(Boolean).length === g.names.length;
@@ -74,7 +86,8 @@
       var who = seats[i];
       if (g.inGame && !g.inGame(i) && mine !== i) return;
       // An open seat is one small button; a taken one shows who sits there.
-      if (room && !fixed && mine < 0 && (!who || !here(who))) {
+      // (Not on the room's TV: it shows the game to everyone and can't take a seat.)
+      if (room && !fixed && mine < 0 && (!who || !here(who)) && Syncd.screen !== 'tv') {
         var b = el('button', 'seat is-open');
         b.appendChild(el('span', 'dot tone-' + g.tones[i]));
         b.appendChild(document.createTextNode('Play ' + n));
@@ -107,15 +120,17 @@
     status.textContent =
       r ? (r.draw ? 'It\'s a draw!' : name(r.winner) + ' wins!') :
       !room ? g.names[t] + ' to move' + (note ? '. ' + note : '') :
-      !full ? (mine >= 0 ? 'Waiting for someone to join' : 'Pick a side to play, or watch') :
+      !full ? (mine >= 0 ? 'Waiting for someone to join' : Syncd.screen === 'tv' ? 'Waiting for players' : 'Pick a side to play, or watch') :
       canMove ? 'Your move' + (note ? '. ' + note : '') :
-      name(t) + ' to move' + (note ? '. ' + note : '') + (mine < 0 ? '. You’re watching.' : '');
-    g.draw({ mine: mine, canMove: canMove, inRoom: room, flip: room && mine === 1,
+      name(t) + ' to move' + (note ? '. ' + note : '') + (mine < 0 && Syncd.screen !== 'tv' ? '. You’re watching.' : '');
+    var board = motion('moves') && document.getElementById('board'), snap = board && Motion.snap(board, { pieces: g.motion.pieces });
+    g.draw({ mine: mine, canMove: canMove, inRoom: room, flip: room && mine === 1, moved: !!moved,
       send: function (data) {
         if (!demo) return Syncd.move({ m: data });
         if (demo.practice && Table.demo.move(data)) demo.practice(data);
         else draw();
       } });
+    if (snap) snap.play({ animate: !!moved });
   }
   window.Table = {
     start: function (game) {
@@ -126,6 +141,7 @@
         onInit: function (info) {
           me = info.you; inRoom = info.inRoom; members = info.members;
           info.events.forEach(onEvent);
+          live = true;
           draw();
         },
         onEvent: onEvent,
@@ -144,7 +160,7 @@
         if (!demo || over()) return false;
         var ok = false;
         try { ok = g.play(g.turn(), m); } catch (e) { ok = false; }
-        draw();
+        draw(ok);
         return ok;
       },
       practice: function (fn) { if (demo) { demo.practice = fn || null; draw(); } },
