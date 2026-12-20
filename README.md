@@ -9,6 +9,7 @@ Opened on its own at https://kyleboas.github.io/syncd-rummy/ one person plays bo
 - `syncd-game.js`: talks to the Syncd room (the Syncd games API)
 - `syncd-ui.css`: the Syncd UI kit (from ui.kyleboas.com/syncdchat)
 - `table.js`: seats and turns
+- `help.js`: the How to play tutorial
 
 
 No build step: GitHub Pages serves these files as they are.

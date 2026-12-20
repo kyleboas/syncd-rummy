@@ -49,7 +49,7 @@ body.game { overflow: auto; }
 <main class="app">
   <header class="topbar"><div class="brand">Rummy<span class="meta" id="meta"></span></div><div class="seats" id="seats"></div></header>
   <div class="status" id="status">Loading…</div>
-  <div class="felt">
+  <div class="felt" id="board">
     <div class="others" id="others"></div>
     <div class="center-row" id="piles"></div>
     <div class="melds" id="melds"></div>
@@ -71,7 +71,7 @@ body.game { overflow: auto; }
 // A card is a number 0-51: suit = floor(id / 13) (spades, hearts, diamonds, clubs), rank = id % 13 (0 ace ... 12 king).
 var NAMES = ['Red', 'Blue', 'Green', 'Yellow'];
 var SUITS = ['♠', '♥', '♦', '♣'], RANKS = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
-var seed = 0, inRoom = false, games = -1, seats = [null, null, null, null], totals = [0, 0, 0, 0];
+var seed = 0, inRoom = false, games = 0, practice = false, seats = [null, null, null, null], totals = [0, 0, 0, 0];
 var players, hands, stock, pile, melds, phase, taken, fresh, turn, res, won;
 var sel = [], byRank = false; // this screen only: picked cards and how the hand is sorted
 
@@ -81,7 +81,14 @@ Syncd.start = function (h) {
   h.onInit = function (info) { seed = info.seed >>> 0; inRoom = info.inRoom; init(info); };
   start(h);
 };
+// The tutorial's practice game always deals the same cards (see DEMO), so its steps can name them.
+var DEMO = [12, 0, 25, 1, 38, 2, 19, 3, 20, 4, 21, 5, 22, 7, 41, 8, 30, 9, 10, 11, 40, 18];
 function shuffled() {
+  if (practice) {
+    var rest = [];
+    for (var k = 0; k < 52; k++) if (DEMO.indexOf(k) < 0) rest.push(k);
+    return rest.concat(DEMO.slice().reverse());
+  }
   var a = (seed ^ Math.imul(games + 1, 0x9e3779b1)) >>> 0, deck = [];
   function rnd() { // mulberry32
     a = (a + 0x6d2b79f5) >>> 0; var t = a;
@@ -96,7 +103,8 @@ function suit(c) { return Math.floor(c / 13); }
 function rank(c) { return c % 13; }
 function value(c) { return Math.min(rank(c) + 1, 10); }
 function seated() { var a = []; seats.forEach(function (x, i) { if (x) a.push(i); }); return a; }
-function label(s) { return inRoom && seats[s] ? seats[s].name : NAMES[s]; }
+function room() { return inRoom && !practice; }
+function label(s) { return room() && seats[s] ? seats[s].name : NAMES[s]; }
 
 // A meld in table order, or null if these cards aren't one: a set (one rank, 3-4 cards) or a run (one suit, 3+ in a row,
 // ace low as in A-2-3 or high as in Q-K-A, never both).
@@ -125,14 +133,15 @@ function out(seat) { // seat went out: it scores what's left in the other hands
 
 Table.start({
   names: NAMES, tones: ['red', 'blue', 'green', 'yellow'],
-  reset: function () {
-    games++; players = null; hands = [[], [], [], []]; stock = []; pile = []; melds = [];
+  reset: function (round, demo) {
+    games = round; practice = !!demo; if (!round) totals = [0, 0, 0, 0];
+    players = null; hands = [[], [], [], []]; stock = []; pile = []; melds = [];
     phase = 'draw'; taken = -1; fresh = -1; turn = 0; res = null; won = 0;
   },
   seats: function (list) { seats = list.slice(); },
   ready: function () { return !!players || seated().length >= 2; },
   inGame: function (i) { return !players || players.indexOf(i) >= 0; },
-  turn: function () { return players ? turn : inRoom ? (seated()[0] || 0) : 0; },
+  turn: function () { return players ? turn : room() ? (seated()[0] || 0) : 0; },
   result: function () { return res; },
   note: function () {
     if (!players) return 'Draw to deal';
@@ -142,7 +151,7 @@ Table.start({
   play: function (seat, m) {
     if (!m || typeof m !== 'object') return false;
     if (!players) { // the first draw deals to whoever is sitting
-      var who = inRoom ? seated() : [0, 1];
+      var who = room() ? seated() : [0, 1];
       if (who.length < 2 || who.indexOf(seat) < 0 || !('draw' in m)) return false;
       players = who; turn = seat; stock = shuffled();
       var size = players.length === 2 ? 10 : 7, from = players.indexOf(seat);
@@ -283,6 +292,24 @@ function face(c, cls, flat) {
 function button(parent, cls, text, disabled, fn) {
   var b = el('button', cls, text); b.disabled = disabled; b.onclick = fn; parent.appendChild(b);
 }
+</script>
+<script src="help.js"></script>
+<script>
+// The tutorial deals the DEMO cards: Red holds K\u2660 K\u2665 K\u2666, 7 8 9 10\u2665, 3\u2663 5\u2666 J\u2660 and draws 6\u2665.
+var KINGS = [12, 25, 38], RUN = [19, 20, 21];
+Help.start({
+  id: 'rummy',
+  title: 'Rummy',
+  steps: [
+    { text: 'Everyone gets a hand of cards: 10 each for two players, 7 for three or four. Start your turn by drawing one card, from the face-down stock or the top of the discards. The new card is marked "new".', play: [{ draw: 'stock' }], pace: 1400 },
+    { text: 'Then put down any melds you have. A set is 3 or 4 cards of the same rank, like three kings. Tap the cards to pick them, then tap Meld.', setup: [{ draw: 'stock' }], play: [{ meld: KINGS }], pace: 1600 },
+    { text: 'Now you try. A run is 3 or more cards in a row in one suit, like 7 8 9 of hearts (the ace can go below the 2 or above the king). Pick a run of hearts from your hand and tap Meld.', setup: [{ draw: 'stock' }, { meld: KINGS }], try: true, goal: function (m) { return !!m.meld && m.meld.every(function (c) { return suit(c) === 1; }); }, done: 'That\u2019s a run!' },
+    { text: 'You can also add your cards to any meld on the table, yours or someone else\u2019s. Pick the card, then tap the meld it fits. Here the 10 and 6 of hearts go on the run.', setup: [{ draw: 'stock' }, { meld: KINGS }, { meld: RUN }], play: [{ lay: [22], to: 1 }, { lay: [18], to: 1 }], pace: 1600 },
+    { text: 'End your turn by discarding one card: pick it and tap Discard. If you took the top discard this turn, you can\u2019t throw that same card back.', setup: [{ draw: 'stock' }, { meld: KINGS }, { meld: RUN }, { lay: [22, 18], to: 1 }], play: [{ discard: 10 }], pace: 1600 },
+    { text: 'The first player with no cards left wins the hand and scores the cards still in everyone else\u2019s hands: face cards 10, aces 1, the rest their number. Scores add up from hand to hand.' },
+    { text: 'Playing in a Syncd room? Tap a colour at the top to sit down. Once two or more are seated, the first draw deals. You only see your own hand. Playing alone? You play both hands.' },
+  ],
+});
 </script>
 </body>
 </html>
