@@ -43,6 +43,29 @@ body.game { overflow: auto; }
 .hand .pc.is-new::after { content: 'new'; position: absolute; bottom: 4%; left: 0; right: 0; text-align: center; font: 600 10px var(--font); color: var(--blue); }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; min-height: 34px; }
 .result { color: var(--text); font-size: 14px; text-align: center; }
+.result:empty { display: none; }
+/* Phones: the whole game fits the room's frame without scrolling, with the chat below it. Smaller cards, your hand
+   in one row, and the table takes whatever height is left (it scrolls inside itself only if the melds overflow). */
+@media (max-width: 520px) {
+  body.game { overflow: hidden; }
+  .app { height: 100%; min-height: 0; }
+  .felt { flex: 1 1 auto; min-height: 0; overflow-y: auto; gap: 6px; padding: 8px; justify-content: center; }
+  .pc { --w: clamp(30px, 8.8vw, 40px); }
+  .pc.mini { --w: 18px; }
+  .others { gap: 4px 14px; }
+  .other { font-size: 11px; gap: 2px; }
+  .fan { padding-left: 10px; }
+  .fan .pc { margin-left: -10px; }
+  .center-row { gap: 12px; }
+  .pile { font-size: 11px; gap: 2px; white-space: nowrap; }
+  .melds { gap: 6px 10px; min-height: 0; }
+  .meld { padding: 2px 2px 2px 20px; }
+  .meld .pc { margin-left: -17px; }
+  .empty-note { font-size: 12px; }
+  .hand { flex-wrap: nowrap; gap: 0; min-height: 0; }
+  .hand .pc + .pc { margin-left: -3px; }
+  .actions { min-height: 0; gap: 6px; }
+}
 </style>
 </head>
 <body class="game">
